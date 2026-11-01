@@ -12,6 +12,16 @@ sys.modules[package.__name__] = package
 
 
 @pytest.fixture(autouse=True)
+def reset_cell_log_warnings():
+    """Keep process-wide diagnostics warning deduplication isolated in tests."""
+    from byd_under_test.cell_logging import warn_cell_log_once
+
+    warn_cell_log_once.cache_clear()
+    yield
+    warn_cell_log_once.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def forbid_network(monkeypatch):
     """An accidental connection must fail, including in mocked client tests."""
     import socket

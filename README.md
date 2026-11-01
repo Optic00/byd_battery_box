@@ -54,6 +54,12 @@ The log data is by default updated every 10 minutes. Log data is stored in /conf
 Use the buttons on the devices to retrieve additional log history, during the update all other data updates will be suspended. The integration writes warnings into log to see progress of the updates.
 
 
+## Cell diagnostics log
+
+Cell diagnostics logging is off by default. To enable it, open **Settings > Devices & services > Integrations > BYD Battery Box > Configure** and enter an absolute `cell_log_dir` path accessible to Home Assistant (for example, `/config/byd-cell-logs`). Leave the field empty to disable it. Saving the option reloads the integration.
+
+The directory is created if missing. Each BMS read appends one JSON record with cell voltages, temperatures, balancing and diagnostic metadata to `cells-YYYY-MM.jsonl`, using local time for the month. Files are append-only, with a new file each month. Expect approximately 2 KB per BMS read, or about 0.3 MB/day per BMS at the default 600 s BMS interval. Logging failures produce a warning once per distinct error message and polling continues.
+
 # Usage
 
 > FAQ: Why isn’t the dashboard under custom_components?

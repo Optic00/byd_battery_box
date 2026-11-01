@@ -36,6 +36,7 @@ from .bydbox_const import (
     PHASE_LIST,
     WORKING_AREA,
 )
+from .cell_logging import build_cell_log_record, warn_cell_log_once
 from .extmodbusclient import ExtModbusClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,7 +64,7 @@ class BydBoxClient(ExtModbusClient):
     data = {}
     log = {}
 
-    def __init__(self, host: str, port: int, unit_id: int, timeout: int) -> None:
+    def __init__(self, host: str, port: int, unit_id: int, timeout: int, log_cells: bool = False) -> None:
         """Init Class"""
         super().__init__(host = host, port = port, unit_id=unit_id, timeout=timeout, framer='rtu')
 
@@ -73,6 +74,8 @@ class BydBoxClient(ExtModbusClient):
         self._log_csv_path = self._log_path + 'byd_log.csv'
         self._log_txt_path = self._log_path + 'byd.log'
         self._log_json_path = self._log_path + 'byd_log.json'
+        self.bms_read_records = []
+        self._log_cells = log_cells
 
         # Initialize connection health monitor
         self.health_monitor = self.ConnectionHealthMonitor(self)
@@ -248,6 +251,7 @@ class BydBoxClient(ExtModbusClient):
 
     async def update_all_bms_status_data(self) -> bool:
         async with self.ClientBusyLock(self):
+            self.bms_read_records = []
             for bms_id in range(1, self._bms_qty + 1):
                 if bms_id > 0:
                     await asyncio.sleep(.2)
@@ -521,6 +525,7 @@ class BydBoxClient(ExtModbusClient):
 
     async def update_bms_status_data(self, bms_id) -> bool:
         """Read status while the caller holds ClientBusyLock across both rounds."""
+        started = datetime.now().astimezone().isoformat() if self._log_cells else None
         blocks = await self._read_bms_status_round(bms_id, 4)
         round2_blocks = None
         if self._modules * self._cells > 128:
@@ -674,6 +679,13 @@ class BydBoxClient(ExtModbusClient):
         self.data[f'bms{bms_id}_avg_c_t'] = avg_cell_temp
 
         self.data[f'bms{bms_id}_updated'] = updated
+        if self._log_cells:
+            try:
+                self.bms_read_records.append(build_cell_log_record(
+                    bms_id, started, datetime.now().astimezone().isoformat(), parsed, soc, current,
+                ))
+            except Exception as err:
+                warn_cell_log_once(f"Failed to build BMS cell diagnostics: {err}")
 
         return True
 

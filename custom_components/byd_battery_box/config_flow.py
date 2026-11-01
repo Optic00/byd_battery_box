@@ -7,10 +7,12 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries, exceptions
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT, CONF_SCAN_INTERVAL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
+from .cell_logging import validate_cell_log_dir
 from .const import (
     CONF_BMS_SCAN_INTERVAL,
+    CONF_CELL_LOG_DIR,
     CONF_LOG_SCAN_INTERVAL,
     CONF_UNIT_ID,
     DEFAULT_BMS_SCAN_INTERVAL,
@@ -100,6 +102,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     # changes.
     CONNECTION_CLASS = config_entries.CONN_CLASS_LOCAL_PUSH
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> OptionsFlow:
+        """Offer optional cell diagnostics for an existing entry."""
+        return OptionsFlow()
+
     async def async_step_user(self, user_input=None):
         """Handle the initial step."""
         # This goes through the steps to take the user through the setup process.
@@ -134,6 +142,30 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user", data_schema=DATA_SCHEMA, errors=errors
         )
+
+class OptionsFlow(config_entries.OptionsFlow):
+    """Configure optional cell diagnostics without changing connection setup."""
+
+    async def async_step_init(self, user_input=None):
+        errors = {}
+        value = self.config_entry.options.get(CONF_CELL_LOG_DIR, "")
+        if user_input is not None:
+            value = user_input.get(CONF_CELL_LOG_DIR, "")
+            try:
+                await self.hass.async_add_executor_job(validate_cell_log_dir, value)
+            except (OSError, ValueError):
+                errors[CONF_CELL_LOG_DIR] = "invalid_cell_log_dir"
+            else:
+                return self.async_create_entry(
+                    title="", data={**self.config_entry.options, CONF_CELL_LOG_DIR: value}
+                )
+
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({vol.Optional(CONF_CELL_LOG_DIR, default=value): str}),
+            errors=errors,
+        )
+
 
 class CannotConnect(exceptions.HomeAssistantError):
     """Error to indicate we cannot connect."""

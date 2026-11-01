@@ -26,20 +26,15 @@
     "options": {
       "step": {
         "init": {
-            "title": "Set up BYD Battery Box",
-            "description": "Set options for your BYD Battery Box.",
+            "title": "Cell diagnostics log",
+            "description": "Enter an absolute directory path accessible to Home Assistant. The directory will be created if needed. Leave empty to disable cell diagnostics logging (default). Saving reloads the integration.",
             "data": {
-              "ip_address": "IP Address",
-              "port": "Port",
-              "unit_id": "Modbus Unit/Slave ID",
-              "scan_interval": "Scan Interval in Seconds for the BMU",
-              "bms_scan_interval": "Scan Interval in Seconds for BMS Unit(s)"
+              "cell_log_dir": "Cell diagnostics log directory"
             }
         }
       },
       "error": {
-        "scan_interval_too_short": "Scan interval is too short. Minimum 10 seconds.",
-        "bms_scan_interval_too_short": "BMS Scan interval is too short. Minimum 60 seconds."
+        "invalid_cell_log_dir": "Enter an absolute path to a writable directory, or leave empty to disable logging. Home Assistant must be able to create and write to the directory."
       }
     }
   }

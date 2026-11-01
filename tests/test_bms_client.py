@@ -3,12 +3,14 @@
 import asyncio
 import logging
 from copy import deepcopy
+from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 pytest.importorskip("pymodbus")
+from byd_under_test import bydboxclient as client_module
 from byd_under_test.bydboxclient import BydBoxClient
 from pymodbus.client import AsyncModbusTcpClient
 
@@ -25,6 +27,7 @@ def make_client(monkeypatch, rounds, hvm=False, failure=None):
     client._bms_qty = 1
     client._modules, client._cells, client._temps = (8, 16, 8) if hvm else (5, 32, 12)
     client.busy = False
+    client._log_cells = False
     events = []
     responses = iter([failure != "round1_not_ready", failure != "ready"])
     blocks = deepcopy(rounds[0] + rounds[1])
@@ -217,3 +220,59 @@ def test_partial_to_full_and_back_does_not_break_or_erase_history(monkeypatch, r
     partial_client.data = good_client.data
     assert asyncio.run(partial_client.update_all_bms_status_data())
     assert len(partial_client.data["bms1_min_history_cell_voltage_cells"][-1]["v"]) == 32
+
+
+def test_disabled_cell_logging_does_not_build_records(monkeypatch, rounds):
+    client, _ = make_client(monkeypatch, rounds)
+    builder = Mock(side_effect=AssertionError("Logging is disabled"))
+    monkeypatch.setattr(client_module, "build_cell_log_record", builder)
+    assert asyncio.run(client.update_all_bms_status_data())
+    builder.assert_not_called()
+    assert client.bms_read_records == []
+
+
+@pytest.mark.parametrize("failure", [None, "unlock", "unchanged"])
+def test_enabled_cell_logging_snapshots_current_status(monkeypatch, rounds, failure):
+    client, _ = make_client(monkeypatch, rounds, failure=failure)
+    client._log_cells = True
+    before = datetime.now().astimezone()
+    assert asyncio.run(client.update_all_bms_status_data())
+    after = datetime.now().astimezone()
+    assert len(client.bms_read_records) == 1
+    record = client.bms_read_records[0]
+    assert before <= datetime.fromisoformat(record["timestamp_start"]) <= datetime.fromisoformat(record["timestamp_end"]) <= after
+    assert record["bms_id"] == 1
+    assert record["complete"] is (failure is None)
+    assert record["cells_mv"] == client.data["bms1_cell_voltages"]
+    assert record["soc"] == 75.5
+    assert record["current"] == -12.3
+    assert record["computed"]["max_id"] == (160 if failure is None else 128)
+    if failure is None:
+        assert record["round2_error"] is None
+    elif failure == "unchanged":
+        assert record["round2_error"] == "round 2 returned round-1 data"
+    else:
+        assert record["round2_error"] == "Round 2 unavailable"
+
+
+def test_cell_records_keep_successful_towers_and_reset_before_next_poll(monkeypatch, rounds):
+    client, _ = make_client(monkeypatch, rounds)
+    client._log_cells = True
+    client._bms_qty = 2
+    monkeypatch.setattr(client, "_read_bms_status_round", AsyncMock(side_effect=[*rounds, client_module.BmsNotReady("tower 2")]))
+    assert not asyncio.run(client.update_all_bms_status_data())
+    assert [record["bms_id"] for record in client.bms_read_records] == [1]
+    monkeypatch.setattr(client, "_read_bms_status_round", AsyncMock(side_effect=client_module.BmsNotReady("tower 1")))
+    assert not asyncio.run(client.update_all_bms_status_data())
+    assert client.bms_read_records == []
+
+
+def test_cell_record_build_failure_only_warns(monkeypatch, rounds, caplog):
+    monkeypatch.setattr(client_module, "build_cell_log_record", Mock(side_effect=ValueError("synthetic snapshot failure")))
+    client, _ = make_client(monkeypatch, rounds)
+    client._log_cells = True
+    assert asyncio.run(client.update_all_bms_status_data())
+    assert client.data["bms1_cells_complete"]
+    assert client.bms_read_records == []
+    assert "Failed to build BMS cell diagnostics" in caplog.text
+    assert all(record.levelno == logging.WARNING for record in caplog.records)

@@ -11,6 +11,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from packaging import version as pkg_version
 
 from .bydboxclient import BydBoxClient
+from .cell_logging import append_cell_log, warn_cell_log_once
 from .const import ATTR_MANUFACTURER, DEVICE_TYPES, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ class Hub:
 
     PYMODBUS_VERSION = '3.11.2'
 
-    def __init__(self, hass: HomeAssistant, name: str, host: str, port: int, unit_id: int, scan_interval: int, scan_interval_bms: int = 600, scan_interval_log: int = 600) -> None:
+    def __init__(self, hass: HomeAssistant, name: str, host: str, port: int, unit_id: int, scan_interval: int, scan_interval_bms: int = 600, scan_interval_log: int = 600, cell_log_dir: str = "") -> None:
         """Init hub."""
         self._hass = hass
         self._name = name
@@ -34,7 +35,8 @@ class Hub:
         self._scan_interval = timedelta(seconds=scan_interval)
         self._scan_interval_bms = timedelta(seconds=scan_interval_bms)
         self._scan_interval_log = timedelta(seconds=scan_interval_log)
-        self._bydclient = BydBoxClient(host=host, port=port, unit_id=unit_id, timeout=max(3, (scan_interval - 1)))
+        self._cell_log_dir = cell_log_dir
+        self._bydclient = BydBoxClient(host=host, port=port, unit_id=unit_id, timeout=max(3, (scan_interval - 1)), log_cells=bool(cell_log_dir))
         self.online = True
         self._busy = False
         self._update_log_history_depth = [0,0]
@@ -184,6 +186,13 @@ class Hub:
             if ((datetime.now()-self._last_full_update) > self._scan_interval_bms):
                 #_LOGGER.debug(f"start update BMS status")
                 result = await self._bydclient.update_all_bms_status_data()
+                if self._cell_log_dir:
+                    # Includes successful towers before a later tower failed.
+                    for record in self._bydclient.bms_read_records:
+                        try:
+                            await self._hass.async_add_executor_job(append_cell_log, self._cell_log_dir, record)
+                        except Exception as err:
+                            warn_cell_log_once(f"Failed to schedule BMS cell diagnostics: {err}")
                 if result:
                     self._last_full_update = datetime.now()
                     self._last_update = datetime.now()
